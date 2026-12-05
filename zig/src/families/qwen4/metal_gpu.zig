@@ -14,7 +14,7 @@ pub fn Gpu(comptime M: type) type {
     const Exl3 = if (@hasDecl(core, "exl3_projection")) @import("metal_exl3.zig").Weights(M, core.exl3_projection) else void;
     const bf16_moe = @import("metal_bf16_moe.zig");
     const Bf16Moe = if (@hasDecl(M, "Pipeline")) bf16_moe.Experts(M) else void;
-    const Projection = core.weight_only_metal_adapter(core.weight_only, M);
+    const Projection = core.weight_only_wide.Adapter(core.weight_only, M);
     const Activation = core.hc_activation_metal_adapter(core.hc_activation, M);
     const Pointwise = core.hc_pointwise_metal_adapter(core.hc_pointwise, M);
     const Hc = @import("metal_hc.zig").Kernels(M);
@@ -43,6 +43,8 @@ pub fn Gpu(comptime M: type) type {
         share: SharePtr = null,
         ane_pipes: AnePipes = null,
         projection: ?Projection.Kernels = null,
+        /// TF_QWEN4_METAL_PROJECTION=scalar keeps the scalar body; both give the same bits.
+        projection_body: core.weight_only_wide.Body = .wide,
         activation: ?Activation.Kernels = null,
         pointwise: ?Pointwise.Kernels = null,
         hc: ?Hc = null,
@@ -62,9 +64,11 @@ pub fn Gpu(comptime M: type) type {
             errdefer out.drop();
             const body = @embedFile("../../../kernels/metal/core/weight_only.h");
             const hc_body = @embedFile("../../../kernels/metal/core/hc_activation.h");
-            const projection_text = try Projection.source(a, body, (@embedFile("../../../kernels/metal/core/weight_only.metal") ++ @embedFile("../../../kernels/metal/core/weight_only_fast_math.metal") ++ @embedFile("../../../kernels/metal/core/weight_only_fast.metal") ++ @embedFile("../../../kernels/metal/core/weight_only_argmax.metal")), false);
+            const projection_text = try Projection.scalarSource(a, body, (@embedFile("../../../kernels/metal/core/weight_only.metal") ++ @embedFile("../../../kernels/metal/core/weight_only_fast_math.metal") ++ @embedFile("../../../kernels/metal/core/weight_only_fast.metal") ++ @embedFile("../../../kernels/metal/core/weight_only_argmax.metal")), false);
             defer a.free(projection_text);
-            out.projection = try Projection.Kernels.load(b.device, projection_text, false);
+            const wide_text = try Projection.source(a, body, @embedFile("../../../kernels/metal/core/weight_only_wide.h"), @embedFile("../../../kernels/metal/core/weight_only_wide.metal"), false);
+            defer a.free(wide_text);
+            out.projection = try Projection.Kernels.load(b.device, projection_text, wide_text, false);
             const activation_text = try Activation.source(a, body, hc_body, @embedFile("../../../kernels/metal/core/hc_activation.metal"), false);
             defer a.free(activation_text);
             out.activation = try Activation.Kernels.load(b.device, activation_text, false);
@@ -219,7 +223,7 @@ pub fn Gpu(comptime M: type) type {
                 const exl3 = if (g.exl3) |*v| v else return error.Qwen4RoutedLayer;
                 return exl3.project(try g.encoder(), w, x, y);
             }
-            try g.projection.?.encode(try g.encoder(), p, try view(Projection.View, x), raw(Projection.View, w.weight), raw(Projection.View, w.scales), raw(Projection.View, w.biases), try view(Projection.View, y));
+            try g.projection.?.encode(try g.encoder(), g.projection_body, p, try view(Projection.View, x), raw(Projection.View, w.weight), raw(Projection.View, w.scales), raw(Projection.View, w.biases), try view(Projection.View, y));
         }
         pub fn supportsFusedArgmax(g: *const Self, w: Model.Matrix) bool {
             const proj = g.projection orelse return false;
