@@ -85,8 +85,9 @@ pub fn targets(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.bu
     if (nvcc) |tool| {
         const check = b.addSystemCommand(&.{ "python3", "tools/pdl_early_loads.py", b.pathJoin(&.{ std.fs.path.dirname(tool) orelse ".", "cuobjdump" }) });
         const pdl_images = [_][]const u8{
-            "qmmf", "qwen35", "flashnext_hc", "flashnext_batch", "flashnext_attn", "route_rows",
-            "norms", "act_rows", "qk_rows", "embed_rows", "tree_round", "window_rows", "window_attention", "window_pages",
+            "qmmf",             "qwen35",       "flashnext_hc", "flashnext_batch", "flashnext_attn", "route_rows",
+            "norms",            "act_rows",     "qk_rows",      "embed_rows",      "tree_round",     "window_rows",
+            "window_attention", "window_pages",
         };
         for (kernels, images) |k, image| if (image) |file| {
             if (std.mem.startsWith(u8, k.name, "glm_") or blk: {
